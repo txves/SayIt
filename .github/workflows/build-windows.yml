@@ -1,0 +1,75 @@
+# 自编译 SayIt 的 Windows 安装包：直接取上游指定标签的源码，在 GitHub 托管机器上编译。
+# 用法：Actions 页手动运行，或 gh workflow run build-windows.yml -R <本仓库> -f ref=v0.3.0
+name: build-windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 上游 crosswk/SayIt 的标签或提交
+        required: true
+        default: v0.3.0
+
+permissions:
+  contents: read # 只读，不碰仓库内容和发布
+
+jobs:
+  build:
+    runs-on: windows-2022 # 自带 VS2022 / Rust / Node 22 / CMake
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_DIR: C:\t # 缩短路径，避免 CMake 着色器子工程超过 260 字符
+      VULKAN_SDK: C:\VulkanSDK\1.4.350.0 # 与上游 .cargo/config.toml 同版本
+      VULKAN_SHA256: 855b27ba05d2d8119c5114c5d4ff870ca38f2c632b11e1bb9923b9b7e6ecfe7b # LunarG 官方公布
+    steps:
+      - name: 取上游源码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: crosswk/SayIt
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: 关闭自动下载更新
+        shell: bash
+        # 上游会后台下载作者手工打的安装包，并在退出时自动装上，会覆盖自编译版。
+        # 这是对源码的唯一改动：桌面端里 window 恒存在，所以永远不下载；检查新版本仍保留。
+        run: |
+          f=client/src/features/update/autoUpdate.ts
+          old="if (!version || !info.downloadUrl) return"
+          test "$(grep -cF "$old" "$f")" = 1 # 上游改了写法就中断，避免漏打补丁
+          sed -i "s/if (!version || !info.downloadUrl) return/if (!version || !info.downloadUrl || typeof window !== 'undefined') return/" "$f"
+          git diff --exit-code && exit 1 # 没有产生改动也视为失败
+          test "$(git diff --name-only)" = "$f"
+
+      - name: 安装 Vulkan SDK（同时装前端依赖）
+        shell: pwsh
+        run: |
+          # npm ci 严格按 package-lock.json 安装，与 SDK 下载并行以节省时间
+          $npm = Start-Process cmd -ArgumentList '/c npm ci --no-audit --no-fund' -WorkingDirectory client -NoNewWindow -PassThru
+          $null = $npm.Handle # 先取句柄，之后才能读到退出码
+          $exe = "$env:RUNNER_TEMP\vulkan.exe"
+          curl.exe -fsSL --retry 3 -o $exe https://sdk.lunarg.com/sdk/download/1.4.350.0/windows/vulkansdk-windows-X64-1.4.350.0.exe
+          if ((Get-FileHash $exe).Hash -ne $env:VULKAN_SHA256) { throw 'Vulkan SDK 校验值不符' }
+          $p = Start-Process $exe -ArgumentList "--root $env:VULKAN_SDK --accept-licenses --default-answer --confirm-command install copy_only=1" -Wait -PassThru
+          if ($p.ExitCode -or -not (Test-Path "$env:VULKAN_SDK\Bin\glslc.exe")) { throw 'Vulkan SDK 安装失败' }
+          $npm.WaitForExit()
+          if ($npm.ExitCode) { throw 'npm ci 失败' }
+
+      - name: 编译并打包
+        shell: bash
+        working-directory: client
+        run: npm run tauri build -- --bundles nsis -- --locked # --locked：严格按 Cargo.lock
+
+      - name: 记录来源与校验值
+        shell: bash
+        run: |
+          mkdir out && cp /c/t/release/bundle/nsis/*-setup.exe out/
+          { echo "源码：crosswk/SayIt@$(git rev-parse HEAD)"; echo; echo '```'; (cd out && sha256sum *.exe | tee SHA256SUMS.txt); echo '```'; echo '```diff'; git diff; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cat out/SHA256SUMS.txt; git rev-parse HEAD
+
+      - name: 上传安装包
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SayIt-windows-x64
+          path: out/
+          if-no-files-found: error
