@@ -1,0 +1,223 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: txves <txves@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 20:03:37 +0800
+Subject: [PATCH 2/2] 数字转换：支持日期、年份和逐位读的号码，保留固定说法
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 二零零五年一月一日 → 2005年1月1日，房间号三零六 → 306
+- 八一建军节、双十一、十四五规划等固定说法原样保留（KEEP_CHINESE 名单）
+- 修正原规则的误转：十四五规划 → 15规划、几百万 → 几1000000、二零二五点一 → 5.1
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ client/src/i18n/locales/en.json               |  4 +-
+ client/src/i18n/locales/zh-CN.json            |  4 +-
+ .../__tests__/textPostProcess.test.ts         | 40 +++++++++
+ client/src/services/textPostProcess.ts        | 82 +++++++++++++++++--
+ 4 files changed, 120 insertions(+), 10 deletions(-)
+
+diff --git a/client/src/i18n/locales/en.json b/client/src/i18n/locales/en.json
+index cf6ddae6dcf14e4c6d37ad025553172b31ec34db..bb5d6ac91a2b7db3c116a727a04c2a5e7ec90797 100644
+--- a/client/src/i18n/locales/en.json
++++ b/client/src/i18n/locales/en.json
+@@ -491,8 +491,8 @@
+   "textFormat.autoSegment.hint": "Splits long speech into paragraphs",
+   "textFormat.autoSegment.help": "Uses topic shifts and end-of-sentence pauses to split an unbroken transcript into paragraphs, which is easier to read.\n\nOn by default.",
+   "textFormat.normalizeNumbers.title": "Normalize numbers",
+-  "textFormat.normalizeNumbers.hint": "Spelled-out Chinese numbers become digits, e.g. 三点一四 → 3.14",
+-  "textFormat.normalizeNumbers.help": "Rewrites Chinese numbers that were spoken aloud into digits, which suits technical and data-heavy text better. Only converts when the intent is clear — it's best-effort.\n\n三点一四 → 3.14\n百分之十五 → 15%\nGPT五点四 → GPT 5.4\n扩容二十三台 → 扩容23台\n两百五 → 250\n\nTo avoid false positives, a bare 一二三, set phrases such as 十全十美, and digit-by-digit numbers are left alone.",
++  "textFormat.normalizeNumbers.hint": "Spelled-out Chinese numbers become digits, e.g. 三点一四 → 3.14, 二零零五年一月一日 → 2005年1月1日",
++  "textFormat.normalizeNumbers.help": "Rewrites Chinese numbers that were spoken aloud into digits, which suits technical and data-heavy text better. Only converts when the intent is clear — it's best-effort.\n\n三点一四 → 3.14\n百分之十五 → 15%\nGPT五点四 → GPT 5.4\n扩容二十三台 → 扩容23台\n两百五 → 250\n二零零五年一月一日 → 2005年1月1日\n房间号三零六 → 房间号306\n\nTo avoid false positives, these are left alone: a bare 一二三, holidays and fixed names (八一建军节, 双十一, 十四五规划), set phrases (十全十美), and approximate numbers (三四十个, 几百万).",
+   "textFormat.stripTrailing.title": "Drop end punctuation",
+   "textFormat.stripTrailing.hint": "Removes punctuation at the end of each paragraph",
+   "textFormat.stripTrailing.help": "Removes only the punctuation at the end of each paragraph. Punctuation inside a sentence, such as commas, stays. Handy when you paste transcripts straight into a chat box and don't want a trailing period.\n\nWith multiple paragraphs, every paragraph is handled, not just the last one.\n\n你好，世界。→ 你好，世界\n真的吗？！→ 真的吗\n第一段。↵第二段！→ 第一段↵第二段",
+diff --git a/client/src/i18n/locales/zh-CN.json b/client/src/i18n/locales/zh-CN.json
+index 6fb0448ea19b9e4db60f205e8acc12892b48279a..5aa261e2a9c5a1ee154db96243a1776aa9b4fd83 100644
+--- a/client/src/i18n/locales/zh-CN.json
++++ b/client/src/i18n/locales/zh-CN.json
+@@ -491,8 +491,8 @@
+   "textFormat.autoSegment.hint": "长段话按意思自动分段",
+   "textFormat.autoSegment.help": "根据话题转换、句末停顿，把一整段没有换行的识别结果拆成多个自然段，提升可读性。\n\n默认开启。",
+   "textFormat.normalizeNumbers.title": "数字规范化",
+-  "textFormat.normalizeNumbers.hint": "中文数字改成阿拉伯数字，如 三点一四 → 3.14",
+-  "textFormat.normalizeNumbers.help": "识别结果里读出来的中文数字，改写成阿拉伯数字，更适合技术、数据类内容。仅在信号明确时转换，尽力而为。\n\n三点一四 → 3.14\n百分之十五 → 15%\nGPT五点四 → GPT 5.4\n扩容二十三台 → 扩容23台\n两百五 → 250\n\n为避免误伤，孤立的「一二三」、成语（十全十美）、逐位读的号码不会转换。",
++  "textFormat.normalizeNumbers.hint": "中文数字改成阿拉伯数字，如 三点一四 → 3.14、二零零五年一月一日 → 2005年1月1日",
++  "textFormat.normalizeNumbers.help": "识别结果里读出来的中文数字，改写成阿拉伯数字，更适合技术、数据类内容。仅在信号明确时转换，尽力而为。\n\n三点一四 → 3.14\n百分之十五 → 15%\nGPT五点四 → GPT 5.4\n扩容二十三台 → 扩容23台\n两百五 → 250\n二零零五年一月一日 → 2005年1月1日\n房间号三零六 → 房间号306\n\n为避免误伤，这些不会转换：孤立的「一二三」、节日和固定说法（八一建军节、双十一、十四五规划）、成语（十全十美）、概数（三四十个、几百万）。",
+   "textFormat.stripTrailing.title": "去除句末标点",
+   "textFormat.stripTrailing.hint": "去掉每段末尾的标点，如「你好，世界。」→「你好，世界」",
+   "textFormat.stripTrailing.help": "只去掉每一段结尾处的标点符号，句子中间的标点（逗号、顿号等）保持不变。适合把识别结果直接发到聊天框、不想带句末句号的场景。\n\n有多段（换行）时，每一段的结尾都会处理，不只是最后一段。\n\n你好，世界。→ 你好，世界\n真的吗？！→ 真的吗\n第一段。↵第二段！→ 第一段↵第二段",
+diff --git a/client/src/services/__tests__/textPostProcess.test.ts b/client/src/services/__tests__/textPostProcess.test.ts
+index 904fa37594d4882b73e99286497d7671422073da..f68d07e2b561e56c043c38ba45d360d01c06de6a 100644
+--- a/client/src/services/__tests__/textPostProcess.test.ts
++++ b/client/src/services/__tests__/textPostProcess.test.ts
+@@ -184,6 +184,46 @@ describe('convertChineseNumbers', () => {
+     expect(convertChineseNumbers('十点休息')).toBe('10点休息')
+   })
+ 
++  it('日期：年月日转阿拉伯', () => {
++    expect(convertChineseNumbers('二零零五年一月一日')).toBe('2005年1月1日')
++    expect(convertChineseNumbers('二零二五年十二月三号到五号')).toBe('2025年12月3号到5号')
++    expect(convertChineseNumbers('二五年三月入职')).toBe('25年3月入职')
++    expect(convertChineseNumbers('今年三月，八月十五开会')).toBe('今年3月，8月15开会')
++    expect(convertChineseNumbers('十二月三十一日晚上十一点五十九分')).toBe('12月31日晚上11点59分')
++  })
++
++  it('逐位读的年份、电话、房间号', () => {
++    expect(convertChineseNumbers('电话幺三八零零一三八零零零')).toBe('电话13800138000')
++    expect(convertChineseNumbers('房间号三零六')).toBe('房间号306')
++    expect(convertChineseNumbers('二零一零到二零二零年')).toBe('2010到2020年')
++    expect(convertChineseNumbers('九零后')).toBe('90后')
++  })
++
++  it.each([
++    '八一建军节', '五四青年节', '五一劳动节放五天', '九一八事变', '一二九运动', '双十一打折', '十一国庆', '十一黄金周',
++    '农历八月十五', '八月十五中秋节', '正月十五', '大年三十', '三月三', '十月怀胎', '今年五月天演唱会',
++    '十四五规划', '二十大报告', '十九届四中全会', '十二生肖', '十二指肠', '三十而立',
++    '不管三七二十一', '一五一十', '学得七七八八了', '周一三五上课', '三六九等', '三四五线城市',
++  ])('固定说法原样保留：%s', (text) => {
++    expect(convertChineseNumbers(text)).toBe(text)
++  })
++
++  it.each(['三四十个人', '十七八岁', '一百二三十个', '三五年之内', '一二月份', '几百万人', '几十万', '上百万', '百万富翁'])(
++    '概数原样保留：%s', (text) => {
++      expect(convertChineseNumbers(text)).toBe(text)
++    })
++
++  it('认不准的宁可不转，不能丢数字', () => {
++    expect(convertChineseNumbers('二零二五点一')).toBe('二零二五点一')
++    expect(convertChineseNumbers('百分之九五')).toBe('百分之九五')
++  })
++
++  it('和固定说法相似的普通数字照常转', () => {
++    expect(convertChineseNumbers('二十一放假')).toBe('21放假')
++    expect(convertChineseNumbers('三百六十行代码')).toBe('360行代码')
++    expect(convertChineseNumbers('晚上二十个人')).toBe('晚上20个人')
++  })
++
+   it('空文本安全', () => {
+     expect(convertChineseNumbers('')).toBe('')
+   })
+diff --git a/client/src/services/textPostProcess.ts b/client/src/services/textPostProcess.ts
+index a7e23e448d618520dcf68e8932319118cb9af77a..e7b89ce695354862acfe8915ead74ad2b3bf0758 100644
+--- a/client/src/services/textPostProcess.ts
++++ b/client/src/services/textPostProcess.ts
+@@ -39,6 +39,28 @@ const INTEGER_BLACKLIST = new Set([
+   '千万', '万一', '万万', '千千万万', '亿万', '万千', '十万八千',
+ ])
+ 
++/**
++ * 原样保留的固定说法（节日、会议、历史事件、成语等），不参与任何数字规则。要加新词就往这里添。
++ * 「八一、五四、六一」这类没有「十百千」的两位词本来就不会转，不用列。
++ */
++const KEEP_CHINESE = new RegExp(`(?<![${NUM_CHARS}])(${[
++  // 农历与节日
++  '(?:农历|阴历|旧历)[一二三四五六七八九十正冬腊闰]+月[初廿一二三四五六七八九十]*',
++  '(?:正|冬|腊)月[初廿一二三四五六七八九十]+',
++  '八月十五(?=.{0,3}(?:中秋|月圆|月亮|赏月))',
++  '大年(?:三十|初[一二三四五六七八九十]+)',
++  `双十[一二](?![${NUM_CHARS}年月日号个块元])`,
++  '十一(?=国庆|黄金周|小?长假|假期|放假|期间)',
++  '五月天(?!气)',
++  // 会议、历史事件
++  '(?:十[一二三四五六七八九]|二十[一二三四五六七八九]?)(?:大(?![小概约])|届(?=.{1,2}中全会))',
++  `九一八(?![${NUM_CHARS}])|一二九(?=运动|学生)|一二八(?=事变|抗战)|十二月党人`,
++  // 成语、书名、固定名称
++  '三十而立|四十不惑|五十步笑百步|十万火急|十万个为什么|一千零一夜|三十年河[东西]|七七八八(?=[了的])',
++  '十二(?=生肖|星座|时辰|指肠)|十三(?=陵|经|太保)|十八(?=般武艺|罗汉)|二十四(?=节气|孝|史)',
++  '三十六计|七十二变|三百六十行(?=.?行行)',
++].join('|')})`)
++
+ /** 解析一段中文整数为数值；无法解析返回 null。支持口语省略（三千二=3200、一万五=15000）。 */
+ function parseChineseInteger(s: string): number | null {
+   if (!s) return null
+@@ -51,6 +73,8 @@ function parseChineseInteger(s: string): number | null {
+ 
+   for (const ch of s) {
+     if (ch in CN_DIGITS) {
++      // 两个数字紧挨着就不是一个数：三四十（概数）、十四五（规划）、三七二十一、二零二五点一
++      if (number !== 0) return null
+       number = CN_DIGITS[ch]
+       if (ch === '零' || ch === '〇') sawZero = true
+       hadAny = true
+@@ -115,15 +139,55 @@ function maybeSpace(str: string, offset: number, replacement: string): string {
+   return /[A-Za-z]/.test(prev) ? ' ' + replacement : replacement
+ }
+ 
++/** 逐位读：二零零五 → 2005 */
++function readDigits(s: string): string {
++  return Array.from(s, (ch) => CN_DIGITS[ch]).join('')
++}
++
++/** 日期里的年（两位）、月、日 → 阿拉伯数字。不像日期的不动：三月三、十月怀胎、一二月份。 */
++function convertDates(text: string): string {
++  const D = '一二三四五六七八九'
++  const MONTH = `(?<![零〇${D}十])(?:十[一二]?|[${D}])(?=月`
++  const DAY = `(?:[二三]?十[${D}]?|[${D}])(?=[日号])`
++  const convert = (s: string, pattern: string, fn: (m: string) => string) => s.replace(new RegExp(pattern, 'g'), fn)
++  const toNumber = (m: string) => String(parseChineseInteger(m))
++
++  // 两位年份：零五年；其它两位数要后面跟着月份才算（二五年三月），「三五年」是概数
++  let s = convert(text, `(?<![零〇${D}十])(?:[零〇][${D}]|[${D}][零〇${D}](?=年[${D}十]{1,2}月))(?=年)`, readDigits)
++  // 月：后面有「几日/几号」「十几」，或是「月份、月底、上旬」这类；或者跟在「年」后面
++  s = convert(s, `${MONTH}(?:[${D}十]{1,3}[日号]|[二三]?十|份|底|末|初(?![${D}十])|[上中下]旬))`, toNumber)
++  s = convert(s, `(?<=年)${MONTH}(?![${D}十]))`, toNumber)
++  // 日：跟在月份后面；再处理「1月3号到五号」的后半截
++  s = convert(s, `(?<=\\d月)${DAY}`, toNumber)
++  return convert(s, `(?<=\\d[日号][到至和、])${DAY}`, toNumber)
++}
++
++/**
++ * 没有「十百千」的数字串是不是逐位读的年份、电话、房间号。三位以上才算，两位只认「九零后」。
++ * 等差的是在数数或报星期几（一二三、一三五、三六九），不算。
++ */
++function isSpelledNumber(s: string, before: string, after: string): boolean {
++  if (before.endsWith('点') || after.startsWith('点')) return false // 小数规则没认出来的，别只转半截
++  if (s.length === 2) return s[1] === '零' && after.startsWith('后')
++  if (!/^[零〇一二三四五六七八九幺]{3,}$/.test(s) || /(?:周|星期|礼拜)$/.test(before)) return false
++  const steps = Array.from(s).slice(1).map((ch, i) => CN_DIGITS[ch] - CN_DIGITS[s[i]])
++  return steps[0] === 0 || steps.some((step) => step !== steps[0])
++}
++
+ /**
+  * 中文数字 → 阿拉伯数字（A 档：有明确信号才转，尽力而为）。
+- * 覆盖：百分之 / 小数点（数字点数字）/ 分之 / 含位值词的结构化整数。
+- * 刻意不转「孤立单字数字」和「无位值词的逐位串」（如 一二三、三三零六），
+- * 避免误伤成语、口语与号码。复杂/歧义场景建议开 AI 整理。
++ * 覆盖：日期 / 百分之 / 小数点（数字点数字）/ 分之 / 含位值词的结构化整数 / 逐位读的年份和号码。
++ * 刻意不转「孤立单字数字」、两位的逐位串（八一、五四）和固定说法（见 KEEP_CHINESE），
++ * 避免误伤成语、口语与节日。复杂/歧义场景建议开 AI 整理。
+  */
+ export function convertChineseNumbers(text: string): string {
+   if (!text) return text
+-  let result = text
++  // split 带一个捕获组：奇数段就是要原样保留的固定说法
++  return text.split(KEEP_CHINESE).map((part, i) => (i % 2 ? part : convertPlainNumbers(part))).join('')
++}
++
++function convertPlainNumbers(text: string): string {
++  let result = convertDates(text)
+ 
+   // 1. 百分之X → X%
+   result = result.replace(
+@@ -224,11 +288,17 @@ export function convertChineseNumbers(text: string): string {
+     },
+   )
+ 
+-  // 4. 结构化整数：长度≥2、含位值词、非黑名单
++  // 4. 结构化整数：长度≥2、含位值词、非黑名单；不含位值词的看是不是逐位读
+   result = result.replace(
+     new RegExp(`[${NUM_CHARS}]+`, 'g'),
+     (m: string, offset: number, str: string) => {
+-      if (m.length < 2 || !containsUnit(m) || INTEGER_BLACKLIST.has(m)) return m
++      if (m.length < 2 || INTEGER_BLACKLIST.has(m)) return m
++      const before = str.slice(0, offset)
++      if (!containsUnit(m)) {
++        return isSpelledNumber(m, before, str.slice(offset + m.length)) ? maybeSpace(str, offset, readDigits(m)) : m
++      }
++      // 百万富翁、上百万、几十万、数十亿：不是确切的数
++      if ('百千万亿'.includes(m[0]) || (/^十[万亿]/.test(m) && /[几数]$/.test(before))) return m
+       const val = parseChineseInteger(m)
+       return val === null ? m : maybeSpace(str, offset, String(val))
+     },

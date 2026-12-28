@@ -1,0 +1,2 @@
+# 补丁必须逐字节保留，Windows 检出时不能改成 CRLF
+*.patch -text

@@ -1,4 +1,4 @@
-# 自编译 SayIt 的 Windows 安装包：直接取上游指定标签的源码，在 GitHub 托管机器上编译。
+# 自编译 SayIt 的 Windows 安装包：取上游指定标签的源码，打上 patches/ 里的补丁，在 GitHub 托管机器上编译。
 # 用法：Actions 页手动运行，或 gh workflow run build-windows.yml -R <本仓库> -f ref=v0.3.0
 name: build-windows
 
@@ -27,19 +27,26 @@ jobs:
         with:
           repository: crosswk/SayIt
           ref: ${{ inputs.ref }}
+          fetch-depth: 0 # 三方合并补丁要用到历史
           persist-credentials: false
 
-      - name: 关闭自动下载更新
+      - name: 取本仓库的补丁
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: _fork
+          sparse-checkout: patches
+          persist-credentials: false
+
+      - name: 打补丁
         shell: bash
-        # 上游会后台下载作者手工打的安装包，并在退出时自动装上，会覆盖自编译版。
-        # 这是对源码的唯一改动：桌面端里 window 恒存在，所以永远不下载；检查新版本仍保留。
+        # 对不上就中断，不会编出漏打补丁的安装包
         run: |
-          f=client/src/features/update/autoUpdate.ts
-          old="if (!version || !info.downloadUrl) return"
-          test "$(grep -cF "$old" "$f")" = 1 # 上游改了写法就中断，避免漏打补丁
-          sed -i "s/if (!version || !info.downloadUrl) return/if (!version || !info.downloadUrl || typeof window !== 'undefined') return/" "$f"
-          git diff --exit-code && exit 1 # 没有产生改动也视为失败
-          test "$(git diff --name-only)" = "$f"
+          echo "BASE=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          git config user.name ci && git config user.email ci@localhost
+          shopt -s nullglob
+          for p in _fork/patches/*.patch; do
+            git am --3way "$p" || { echo "::error::补丁与 ${{ inputs.ref }} 对不上：$(basename "$p")"; exit 1; }
+          done
 
       - name: 安装 Vulkan SDK（同时装前端依赖）
         shell: pwsh
@@ -55,6 +62,11 @@ jobs:
           $npm.WaitForExit()
           if ($npm.ExitCode) { throw 'npm ci 失败' }
 
+      - name: 检查数字转换
+        shell: bash
+        working-directory: client
+        run: npx vitest run src/services/__tests__/textPostProcess.test.ts
+
       - name: 编译并打包
         shell: bash
         working-directory: client
@@ -64,8 +76,8 @@ jobs:
         shell: bash
         run: |
           mkdir out && cp /c/t/release/bundle/nsis/*-setup.exe out/
-          { echo "源码：crosswk/SayIt@$(git rev-parse HEAD)"; echo; echo '```'; (cd out && sha256sum *.exe | tee SHA256SUMS.txt); echo '```'; echo '```diff'; git diff; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          cat out/SHA256SUMS.txt; git rev-parse HEAD
+          { echo "源码：crosswk/SayIt@$BASE，补丁："; git log --reverse --format='- %s' "$BASE"..HEAD; echo; echo '```'; (cd out && sha256sum *.exe | tee SHA256SUMS.txt); echo '```'; echo '```diff'; git diff "$BASE" HEAD; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cat out/SHA256SUMS.txt; git log --oneline "$BASE"~1..HEAD
 
       - name: 上传安装包
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
