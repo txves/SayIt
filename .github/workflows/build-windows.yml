@@ -1,5 +1,5 @@
 # 自编译 SayIt 的 Windows 安装包：取上游指定标签的源码，打上 patches/ 里的补丁，在 GitHub 托管机器上编译。
-# 用法：Actions 页手动运行，或 gh workflow run build-windows.yml -R <本仓库> -f ref=v0.3.0
+# 用法：Actions 页手动运行，或 gh workflow run build-windows.yml -R <本仓库> -f ref=v0.3.1
 name: build-windows
 
 on:
@@ -8,7 +8,7 @@ on:
       ref:
         description: 上游 crosswk/SayIt 的标签或提交
         required: true
-        default: v0.3.0
+        default: v0.3.1
 
 permissions:
   contents: read # 只读，不碰仓库内容和发布
